@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { appendFile, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,12 +9,12 @@ const mocks = vi.hoisted(() => ({
   admin: vi.fn(),
   billing: vi.fn(),
   usage: vi.fn(),
-  database: { client: null as PrismaClient | null },
+  database: { client: null as PrismaClient | null, current: null as (() => PrismaClient) | null },
 }));
 vi.mock("../../app/db.server", () => ({
   default: new Proxy({}, { get: (_, key) => {
     if (!mocks.database.client) throw Error("Test DB not initialized");
-    return Reflect.get(mocks.database.client, key);
+    return Reflect.get(mocks.database.current?.() ?? mocks.database.client, key);
   } }),
 }));
 vi.mock("../../app/shopify.server", () => ({ unauthenticated: { admin: mocks.admin } }));
@@ -28,8 +29,34 @@ import { action } from "../../app/routes/api.internal.order-paid-retries";
 const shop = "synthetic.invalid";
 const orderId = "gid://shopify/Order/123";
 const customerId = "gid://shopify/Customer/456";
-let dir: string;
+const nativePgUrl = process.env.BRIDGEPOINT_NATIVE_PG_TEST_URL;
+const workerScope = new AsyncLocalStorage<PrismaClient>();
+let dir: string | undefined;
 let db: PrismaClient;
+let secondWorker: PrismaClient | undefined;
+let fixtureVerified = false;
+
+async function recordNativeEvidence(kind: string, evidence: Record<string, unknown>) {
+  const resultLog = process.env.BRIDGEPOINT_PG_RESULT_LOG;
+  if (!resultLog) throw Error("Native PostgreSQL evidence log missing");
+  await appendFile(resultLog, JSON.stringify({ kind, ...evidence }) + "\n", { mode: 0o600 });
+}
+
+function fixturePostgresUrl() {
+  const url = new URL(nativePgUrl ?? "");
+  if (url.protocol !== "postgresql:" || url.hostname !== "127.0.0.1" ||
+      url.username !== "fixture" || url.pathname !== "/bridgepoint_retry_fixture" ||
+      !url.port || !url.password || url.search || url.hash) {
+    throw Error("Refusing PostgreSQL URL outside the dedicated loopback test fixture");
+  }
+  url.searchParams.set("connection_limit", "1");
+  return url.toString();
+}
+
+function workerTwo<T>(run: () => Promise<T>): Promise<T> {
+  return secondWorker ? workerScope.run(secondWorker, run) : run();
+}
+
 let requests: number;
 let credits: number;
 let mode: "normal" | "throttle" | "always-throttle" | "timeout" | "unknown" | "stale-during-dispatch";
@@ -78,15 +105,42 @@ function synchronizeClaims() {
   barrier = async () => { if (++count === 2) done(); await ready; };
 }
 beforeEach(async () => {
-  dir = await mkdtemp(join(tmpdir(), "bridgepoint-retry-"));
-  db = new PrismaClient({ datasourceUrl: "file:" + join(dir, "fixture.sqlite") });
-  mocks.database.client = db;
-  // The foundation already includes the later duplicate columns; use its exact schema,
-  // not the known duplicate-column migration chain or any configured database URL.
-  const sql = await readFile("prisma/migrations/20260417000100_add_bridge_points_foundation/migration.sql", "utf8");
-  for (const statement of sql.split(";").map((s) => s.trim()).filter(Boolean)) {
-    await db.$executeRawUnsafe(statement);
+  fixtureVerified = false;
+  if (nativePgUrl) {
+    const datasourceUrl = fixturePostgresUrl();
+    db = new PrismaClient({ datasourceUrl });
+    secondWorker = new PrismaClient({ datasourceUrl });
+    const identity = await db.$queryRaw<Array<{ database: string; owner: string; address: string; version: string; pid: number }>>`SELECT current_database() AS database, current_user AS owner,
+        inet_server_addr()::text AS address, version(), pg_backend_pid() AS pid`;
+    const other = await secondWorker.$queryRaw<Array<{ pid: number }>>`SELECT pg_backend_pid() AS pid`;
+    if (identity[0]?.database !== "bridgepoint_retry_fixture" || identity[0]?.owner !== "fixture" ||
+        (identity[0]?.address !== "127.0.0.1/32" && identity[0]?.address !== "127.0.0.1") ||
+        !identity[0]?.version.startsWith("PostgreSQL ") || identity[0]?.pid === other[0]?.pid) {
+      throw Error("Refusing database identity or shared backend");
+    }
+    // No setup or cleanup outside a freshly initialized dedicated fixture.
+    if (await db.grantExecutionLock.count({ where: { shop: { not: shop } } }) ||
+        await db.shopSettings.count({ where: { shop: { not: shop } } })) {
+      throw Error("Unexpected non-fixture rows; refusing cleanup");
+    }
+    fixtureVerified = true;
+    await db.grantExecutionLock.deleteMany({ where: { shop } });
+    await db.shopSettings.deleteMany({ where: { shop } });
+    await recordNativeEvidence("NATIVE_POSTGRES", { version: identity[0].version,
+      database: identity[0].database, address: identity[0].address,
+      backends: [identity[0].pid, other[0].pid] });
+  } else {
+    dir = await mkdtemp(join(tmpdir(), "bridgepoint-retry-"));
+    db = new PrismaClient({ datasourceUrl: "file:" + join(dir, "fixture.sqlite") });
+    // The foundation already includes the later duplicate columns; use its exact schema,
+    // not the known duplicate-column migration chain or any configured database URL.
+    const sql = await readFile("prisma/migrations/20260417000100_add_bridge_points_foundation/migration.sql", "utf8");
+    for (const statement of sql.split(";").map((s) => s.trim()).filter(Boolean)) {
+      await db.$executeRawUnsafe(statement);
+    }
   }
+  mocks.database.client = db;
+  mocks.database.current = () => workerScope.getStore() ?? db;
   await db.shopSettings.create({ data: { shop, defaultGrantCurrencyCode: "JPY" } });
   requests = credits = 0;
   mode = "normal";
@@ -99,17 +153,26 @@ beforeEach(async () => {
   mocks.usage.mockResolvedValue({ status: "processed" });
   vi.stubEnv("ORDER_PAID_RETRY_JOB_SECRET", "fixture-only");
 });
-afterEach(async () => {
+afterEach(async ({ task }) => {
+  if (nativePgUrl && fixtureVerified) {
+    const rows = await db.$queryRaw<Array<{ status: string; failureCategory: string | null; retryCount: number }>>`SELECT status, "failureCategory", "retryCount" FROM "GrantExecutionLock" WHERE shop = ${shop}`;
+    await recordNativeEvidence("NATIVE_RESULT", { test: task.name, requests, credits,
+      usageCalls: mocks.usage.mock.calls.length, rows });
+  }
   vi.unstubAllEnvs();
   vi.resetAllMocks();
   await db?.$disconnect();
+  await secondWorker?.$disconnect();
+  secondWorker = undefined;
   mocks.database.client = null;
-  await rm(dir, { recursive: true, force: true });
+  mocks.database.current = null;
+  if (dir) await rm(dir, { recursive: true, force: true });
+  dir = undefined;
 });
 
-describe("order-paid retry safety (actual Prisma + temporary SQLite; mocked Shopify)", () => {
+describe(`order-paid retry safety (actual Prisma + ${nativePgUrl ? "native PostgreSQL" : "temporary SQLite"}; mocked Shopify)`, () => {
   it("initial concurrent webhook grants once", async () => {
-    const results = await Promise.all([initial(), initial()]);
+    const results = await Promise.all([initial(), workerTwo(initial)]);
     expect(results.map((r) => r.status).sort()).toEqual(["duplicate", "processed"]);
     expect(credits).toBe(1);
     expect(await db.grantExecutionLock.count()).toBe(1);
@@ -118,7 +181,7 @@ describe("order-paid retry safety (actual Prisma + temporary SQLite; mocked Shop
     mode = "throttle";
     expect((await initial()).status).toBe("failed");
     await due(); synchronizeClaims();
-    const results = await Promise.all([post(), post()]);
+    const results = await Promise.all([post(), workerTwo(post)]);
     expect(results.flatMap((r) => r.results).filter((r) => r.status === "processed")).toHaveLength(1);
     expect(credits).toBe(1);
     expect((await row()).retryCount).toBe(1);
@@ -126,7 +189,7 @@ describe("order-paid retry safety (actual Prisma + temporary SQLite; mocked Shop
   });
   it("manual and scheduled retry racing grant only once", async () => {
     mode = "throttle"; await initial(); await due(); synchronizeClaims();
-    await Promise.allSettled([manual(), post()]);
+    await Promise.allSettled([manual(), workerTwo(post)]);
     expect(credits).toBe(1);
     expect((await row()).retryCount).toBe(1);
     expect((await row()).status).toBe("processed");
@@ -219,6 +282,7 @@ describe("order-paid retry safety (actual Prisma + temporary SQLite; mocked Shop
     const transport = {
       graphql: async (query: string, options?: { variables?: Record<string, unknown> }) => {
         if (query.includes("mutation BridgePointsManualCredit")) {
+          requests++;
           credits++; // Model a dispatch that committed before the response was lost.
           throw Error(message);
         }

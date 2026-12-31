@@ -4,7 +4,7 @@ BridgePoint runs as one stateless Node web process in the repository Docker imag
 
 ## Hosting decision for this launch
 
-Continue using Fly.io in Tokyo (`nrt`) and the existing Supabase Postgres project. The suspend/scale-to-zero configuration is handled separately in PR #50. This import does not change `auto_stop_machines` / `min_machines_running`; validate wake latency, webhook delivery and exactly-once credit in a development store before merchant rollout. Enforce IP allowlist only after verifying real outgoing traffic against the chosen AS40509 + JP policy, with the internal target of 2027-01-07 morning JST (#49).
+Continue using Fly.io in Tokyo (`nrt`) and the existing Supabase Postgres project. The integration incorporates PR #50 (`auto_stop_machines = "suspend"`, `min_machines_running = 0`, auto-start enabled); validate wake latency, webhook delivery and exactly-once credit in a development store before merchant rollout. Enforce IP allowlist only after verifying real outgoing traffic against the chosen AS40509 + JP policy, with the internal target of 2027-01-07 morning JST (#49).
 
 ## Existing Production: Read-Only Triage
 
@@ -24,7 +24,7 @@ Do not deploy, import secrets, or run migrations while the existing database and
 
 ### Postgres migration history
 
-A clean Postgres replay caught duplicate columns: the Postgres initial migration already includes several columns added again by the two June migrations. The two follow-up SQL files now use `ADD COLUMN IF NOT EXISTS`; a new forward migration removes only the old actor column defaults, never actor data. The original baseline is unchanged. Before enabling a production release, compare the two June migration statuses/checksums and database schema on a restored copy. Check for an already-failed migration record; do not reset the database, edit migration history, or mark a migration resolved without verifying the actual schema and taking a recoverable backup. A successful clean replay does not prove that an existing database's migration history is healthy.
+The exact initial migration applied on 2026-05-01 was recovered and verified against the recorded SHA-256 `ea22aec78d7d5c701c05f2529108162f39936816830e41f0c422e8faae3d5572`. Restore it byte-for-byte for historical consistency, retain the original two June migrations (not the `IF NOT EXISTS` patch), and apply the new forward migration removing only the actor defaults. Legacy InviteJob/InviteDelivery models and tables are retained; they are not an active feature. On 2026-12-31, read-only inspection found only the initial migration applied and all six app tables empty. Verify those facts again, ensure a recoverable backup, and compare the entire schema/checksums before any authorized deployment. Do not reset, edit migration history, mark an already successful migration resolved, or silently drop legacy tables.
 
 
 ## Staging, then cutover

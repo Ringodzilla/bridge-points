@@ -37,7 +37,7 @@
 ## 2. 本番インフラで必要な項目
 
 - [ ] 既存 Supabase プロジェクトの状態、バックアップ、復元可否を確認する（過去の疎通記録は現状を証明しない）
-- [ ] Fly.io Tokyo＋既存 Supabase Postgres の稼働状態を確認し、隔離 staging で遅延・メモリ・復帰時の webhook を測る（suspend 設定は PR #50）
+- [ ] Fly.io Tokyo＋既存 Supabase Postgres の稼働状態を確認し、隔離 staging で遅延・メモリ・復帰時の webhook を測る（統合ブランチの suspend 設定は PR #50 由来）
 - [ ] 本番 Fly.io の公開ドメイン、料金、停止時の切り戻し先を確認する
 - [ ] TLS、`/healthz`、`/readyz`、法務ページ、`/support` を検証済みの本番 URL で実測する
 - [ ] 本番 DB と migration の接続方式・バックアップを確認し、ホストの保護された設定欄に環境変数を登録する

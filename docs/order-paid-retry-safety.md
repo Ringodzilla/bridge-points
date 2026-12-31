@@ -29,4 +29,13 @@ node scripts/order-paid-reconciliation.mjs tests/fixtures/order-paid-reconciliat
 
 ## 検証
 
-`npm run check`、`npm run ci:local`。テストは毎回作成した一時 SQLite に実際の Prisma Client を接続する（本番 PostgreSQL を指定しない）。初回同時・日次同時・手動/日次同時に2ワーカーを同期させる。ネットワーク・Shopify・課金・店舗認証はモック。旧版マイグレーション重複問題 (#51) はこのPRに混ぜず、既存 foundation の最新カラムを用いる。PostgreSQL 同時実行と実 Shopify SDK/UI、店舗インストール、結果照合コレクタ、IP allowlist は未検証。#50/#51/#52 は独立したPR、既存 security/launch patch とのファイル競合を確認してから統合する。
+`npm run ci:local` は毎回作成した一時 SQLite に実際の Prisma Client を接続する。追加で統合ブランチでは、ネイティブ PostgreSQL の専用ローカル DB と PostgreSQL 用 Prisma Client を用いるテストを実行できる。
+
+```sh
+# initdb / pg_ctl / createdb / psql が必要。root では実行しない。
+bash scripts/test-order-paid-native-postgres.sh
+# バイナリを別ディレクトリに配置した場合：
+# PG_BIN=/path/to/bin PG_SHARE=/path/to/share bash scripts/test-order-paid-native-postgres.sh
+```
+
+ローカルのランダムな認証情報、新規テスト DB、2 接続を使用し、実際の PostgreSQL バックエンド PID と結果を記録する。本番接続は参照しない。初回と日次の各同時実行、手動／日次競合、応答喪失と UNKNOWN、明示的 throttle、期限・旧版・予約なしなどを検証する。Shopify、課金、店舗認証はモックであり、実 Shopify SDK/UI、店舗インストール、結果照合コレクタ、IP allowlist、停止中 webhook の配送は未検証。日次 cron は有効化しない。

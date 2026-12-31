@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicHttpsOrigin, postgresTarget, samePostgresDatabase } from "./release-target.mjs";
 import { supportLink } from "../app/lib/support-link.mjs";
+import { flyReleaseFindings } from "./fly-release-config.mjs";
 import { reviewShopifySecuritySurface } from "./shopify-security-surface.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -325,6 +326,12 @@ if (envFileArgIndex >= 0 && (!requestedEnvFile || requestedEnvFile.startsWith("-
   fail("env file", "指定した環境ファイルが見つかりません。");
 }
 const { appOrigin, clientId } = checkConfigToml();
+const flyFindings = flyReleaseFindings(readTextFile("fly.toml"));
+if (flyFindings.length === 0) {
+  pass("Fly.io suspend policy", "nrt, suspend, auto-start, scale-to-zero, migration approval guard");
+} else {
+  for (const finding of flyFindings) fail("Fly.io suspend policy", finding);
+}
 checkShopifyServer();
 checkExtensions();
 checkPackageScripts();
