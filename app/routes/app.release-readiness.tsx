@@ -1,9 +1,14 @@
 import type { LoaderFunctionArgs } from "react-router";
-import { Link, useLoaderData } from "react-router";
+import { Link, redirect, useLoaderData } from "react-router";
 import { authenticate } from "../shopify.server";
 
 export const loader = async ({ request }: LoaderFunctionArgs) => {
   await authenticate.admin(request);
+
+  if (process.env.NODE_ENV === "production") {
+    const url = new URL(request.url);
+    throw redirect(`/app/about${url.search}`);
+  }
 
   return {
     localReadyItems: [

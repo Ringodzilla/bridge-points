@@ -13,6 +13,8 @@
     "env": "npm run shopify -- app env show --config bridgepoint",
     "preview:info": "node scripts/dev-preview-info.mjs",
     "preview:open": "node scripts/dev-preview-info.mjs --open",
+    "release:smoke-http": "node scripts/release-smoke-http.mjs",
+    "release:migrate": "node scripts/release-migrate.mjs",
     "release:precheck": "node scripts/release-precheck.mjs",
     "release:validate-config": "npm run shopify -- app config validate --config bridgepoint --json",
     "review:precommit": "node scripts/precommit-review.mjs",

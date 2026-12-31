@@ -101,6 +101,7 @@ export default function AboutPage() {
         </section>
 
         <div className="rnk-actions">
+          <a className="rnk-button-secondary" href="/support" target="_blank" rel="noreferrer">サポート窓口</a>
           <Link className="rnk-button" to="/app/settings">
             設定を開く
           </Link>

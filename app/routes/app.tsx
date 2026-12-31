@@ -57,13 +57,7 @@ export default function App() {
         <a href="/app/flow-setup">Flow 自動付与</a>
         <a href="/app/about">About</a>
         <a href="/app/billing">プラン</a>
-        <a href="/app/release-readiness">公開準備</a>
       </NavMenu>
-      <div className="rnk-nav-note">
-        この段階では BridgePoint の最初の縦切りとして、
-        Store Credit の手動付与、顧客詳細からの特別付与、ログ保存、課金導線、
-        開発ストアでの検証基盤を優先しています。
-      </div>
       <Outlet />
     </AppProvider>
   );

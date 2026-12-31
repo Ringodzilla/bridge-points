@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { publicHttpsOrigin, postgresTarget, samePostgresDatabase } from "./release-target.mjs";
+import { supportLink } from "../app/lib/support-link.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(__dirname, "..");
 
-const EXPECTED_APP_URL = "https://bridgepoint-shopify-app.fly.dev";
-const EXPECTED_REDIRECT_URL = `${EXPECTED_APP_URL}/auth/callback`;
+
 const EXPECTED_API_VERSION = "2026-04";
 const EXPECTED_CONFIG_NAME = "bridgepoint";
 const EXPECTED_UI_EXTENSION_PACKAGE = "2026.4";
@@ -150,52 +151,6 @@ function checkRequiredEnv(env, key) {
   pass(`env:${key}`, "値は設定されています。");
 }
 
-function getLinkedSupabaseProjectRef() {
-  const linkedProjectPath = resolve(projectRoot, "supabase/.temp/linked-project.json");
-
-  if (!existsSync(linkedProjectPath)) {
-    return null;
-  }
-
-  try {
-    const linkedProject = JSON.parse(readFileSync(linkedProjectPath, "utf8"));
-    return typeof linkedProject.ref === "string" ? linkedProject.ref : null;
-  } catch {
-    return null;
-  }
-}
-
-function checkSupabaseDirectUrl(env, key, projectRef) {
-  if (!env[key]) {
-    return;
-  }
-
-  let parsedUrl;
-
-  try {
-    parsedUrl = new URL(env[key]);
-  } catch {
-    envIssue(`env:${key} direct`, "Postgres URL として解釈できません。");
-    return;
-  }
-
-  const expectedHost = projectRef ? `db.${projectRef}.supabase.co` : null;
-  const isDirectHost = expectedHost ? parsedUrl.hostname === expectedHost : /^db\..+\.supabase\.co$/.test(parsedUrl.hostname);
-  const isDirectPort = parsedUrl.port === "5432";
-  const isPostgresUser = parsedUrl.username === "postgres";
-  const isPostgresDatabase = parsedUrl.pathname === "/postgres";
-
-  if (isDirectHost && isDirectPort && isPostgresUser && isPostgresDatabase) {
-    pass(`env:${key} direct`, `${parsedUrl.hostname}:5432/postgres`);
-    return;
-  }
-
-  envIssue(
-    `env:${key} direct`,
-    `expected ${expectedHost ?? "db.[PROJECT_REF].supabase.co"}:5432 as postgres/postgres, got ${parsedUrl.username}@${parsedUrl.hostname}:${parsedUrl.port}${parsedUrl.pathname}`,
-  );
-}
-
 function checkConfigToml() {
   const config = readTextFile("shopify.app.bridgepoint.toml");
   const applicationUrl = extractTomlString(config, "application_url");
@@ -203,17 +158,20 @@ function checkConfigToml() {
   const scopes = extractTomlString(config, "scopes");
   const redirectUrls = extractTomlArray(config, "redirect_urls");
 
-  applicationUrl === EXPECTED_APP_URL
-    ? pass("app config application_url", applicationUrl)
-    : fail("app config application_url", `expected ${EXPECTED_APP_URL}, got ${applicationUrl}`);
+  const appOrigin = publicHttpsOrigin(applicationUrl);
+  const redirectUrl = appOrigin && `${appOrigin}/auth/callback`;
+
+  appOrigin
+    ? pass("app config application_url", appOrigin)
+    : fail("app config application_url", "公開 HTTPS origin が必要です。");
 
   apiVersion === EXPECTED_API_VERSION
     ? pass("webhook api_version", apiVersion)
     : fail("webhook api_version", `expected ${EXPECTED_API_VERSION}, got ${apiVersion}`);
 
-  redirectUrls.length === 1 && redirectUrls[0] === EXPECTED_REDIRECT_URL
-    ? pass("auth redirect_urls", EXPECTED_REDIRECT_URL)
-    : fail("auth redirect_urls", `expected only ${EXPECTED_REDIRECT_URL}, got ${redirectUrls.join(", ")}`);
+  redirectUrl && redirectUrls.length === 1 && redirectUrls[0] === redirectUrl
+    ? pass("auth redirect_urls", redirectUrl)
+    : fail("auth redirect_urls", "application_url と同じ origin の /auth/callback を1件設定してください。");
 
   sameScopeSet(scopes)
     ? pass("access scopes", scopes)
@@ -227,6 +185,7 @@ function checkConfigToml() {
   ]) {
     config.includes(topic) ? pass(`webhook ${topic}`) : fail(`webhook ${topic}`, "subscription missing");
   }
+  return { appOrigin, clientId: extractTomlString(config, "client_id") };
 }
 
 function checkShopifyServer() {
@@ -287,80 +246,49 @@ function checkPackageScripts() {
     : fail("script:release:validate-config", "Shopify CLI config validate script が必要です。");
 }
 
-function checkFlyConfig() {
-  const flyConfig = readTextFile("fly.toml");
-
-  flyConfig.includes('app = "bridgepoint-shopify-app"')
-    ? pass("fly app name", "bridgepoint-shopify-app")
-    : fail("fly app name", "bridgepoint-shopify-app になっていません。");
-
-  flyConfig.includes("auto_stop_machines = false")
-    ? pass("fly auto_stop_machines", "false")
-    : warn("fly auto_stop_machines", "false 推奨です。");
-
-  flyConfig.includes("min_machines_running = 1")
-    ? pass("fly min_machines_running", "1")
-    : warn("fly min_machines_running", "1 推奨です。");
-}
-
-function checkProductionEnv() {
+function checkProductionEnv(appOrigin, clientId) {
   const env = getReleaseEnv();
-  const supabaseProjectRef = env.SUPABASE_PROJECT_REF || getLinkedSupabaseProjectRef();
-
-  for (const key of ["SHOPIFY_API_KEY", "SHOPIFY_API_SECRET", "DATABASE_URL", "DIRECT_URL"]) {
+  for (const key of ["SHOPIFY_API_KEY", "SHOPIFY_API_SECRET", "DATABASE_URL", "DIRECT_URL", "SUPPORT_URL"]) {
     checkRequiredEnv(env, key);
   }
 
-  if (!env.SHOPIFY_APP_URL) {
-    envIssue("env:SHOPIFY_APP_URL", `本番では ${EXPECTED_APP_URL} を設定してください。`);
-  } else if (env.SHOPIFY_APP_URL === EXPECTED_APP_URL) {
-    pass("env:SHOPIFY_APP_URL", EXPECTED_APP_URL);
-  } else {
-    envIssue("env:SHOPIFY_APP_URL", `expected ${EXPECTED_APP_URL}, got ${env.SHOPIFY_APP_URL}`);
+  if (env.SHOPIFY_API_KEY && env.SHOPIFY_API_KEY !== clientId) {
+    envIssue("env:SHOPIFY_API_KEY", "Shopify app config の client_id と一致しません。");
   }
 
-  if (!env.SCOPES) {
-    envIssue("env:SCOPES", `本番では ${EXPECTED_SCOPES.join(",")} を設定してください。`);
-  } else if (sameScopeSet(env.SCOPES)) {
-    pass("env:SCOPES", env.SCOPES);
+  if (appOrigin && publicHttpsOrigin(env.SHOPIFY_APP_URL) === appOrigin) {
+    pass("env:SHOPIFY_APP_URL", appOrigin);
   } else {
-    envIssue("env:SCOPES", `expected ${EXPECTED_SCOPES.join(",")}, got ${env.SCOPES}`);
+    envIssue("env:SHOPIFY_APP_URL", "Shopify 設定と同じ公開 HTTPS origin が必要です。");
   }
 
-  if (!env.SHOPIFY_BILLING_TEST_MODE) {
-    envIssue("env:SHOPIFY_BILLING_TEST_MODE", "本番では false を設定してください。");
-  } else if (env.SHOPIFY_BILLING_TEST_MODE === "false") {
+  if (sameScopeSet(env.SCOPES)) {
+    pass("env:SCOPES", EXPECTED_SCOPES.join(","));
+  } else {
+    envIssue("env:SCOPES", "Shopify 設定と同じ scope が必要です。");
+  }
+
+  if (env.SHOPIFY_BILLING_TEST_MODE === "false") {
     pass("env:SHOPIFY_BILLING_TEST_MODE", "false");
   } else {
-    envIssue(
-      "env:SHOPIFY_BILLING_TEST_MODE",
-      `本番課金では false が必要です。got ${env.SHOPIFY_BILLING_TEST_MODE}`,
-    );
+    envIssue("env:SHOPIFY_BILLING_TEST_MODE", "公開時は false が必要です。");
   }
 
-  for (const key of ["DATABASE_URL", "DIRECT_URL"]) {
-    if (!env[key]) {
-      continue;
-    }
-
-    if (/^postgres(ql)?:\/\//.test(env[key])) {
-      pass(`env:${key} postgres`, "Postgres URL 形式です。");
-    } else {
-      envIssue(`env:${key} postgres`, "本番では Supabase Postgres URL を設定してください。");
-    }
+  const support = supportLink(env.SUPPORT_URL);
+  if (env.SUPPORT_URL && (!support || (new URL(support).origin === appOrigin && new URL(support).pathname.replace(/\/$/, "") === "/support"))) {
+    envIssue("env:SUPPORT_URL", "公開窓口の HTTPS URL または mailto: が必要です。/support 自体は指定できません。");
   }
 
-  checkSupabaseDirectUrl(env, "DATABASE_URL", supabaseProjectRef);
-  checkSupabaseDirectUrl(env, "DIRECT_URL", supabaseProjectRef);
-
-  if (env.DATABASE_URL && env.DIRECT_URL) {
-    env.DATABASE_URL === env.DIRECT_URL
-      ? pass("env:DATABASE_URL equals DIRECT_URL", "v1 direct connection 方針どおりです。")
-      : envIssue("env:DATABASE_URL equals DIRECT_URL", "v1 では両方を direct connection に揃えてください。");
+  const runtime = postgresTarget(env.DATABASE_URL);
+  const migration = postgresTarget(env.DIRECT_URL);
+  if (env.DATABASE_URL && !runtime) envIssue("env:DATABASE_URL", "TLS が必須の有効な Postgres URL が必要です。");
+  if (env.DIRECT_URL && (!migration || migration.transaction)) envIssue("env:DIRECT_URL", "TLS 付きの direct または session 接続が必要です。");
+  if (runtime && migration && !samePostgresDatabase(runtime, migration)) {
+    envIssue("env:Postgres target", "実行時と migration が同じ DB・schema を参照していません。");
   }
 }
 
-function printResults() {
+function printResults(appOrigin) {
   console.log("BridgePoint release precheck");
   console.log("");
 
@@ -371,8 +299,8 @@ function printResults() {
 
   console.log("");
   console.log("Partner Dashboard に反映する値");
-  console.log(`App URL: ${EXPECTED_APP_URL}`);
-  console.log(`Redirect URL: ${EXPECTED_REDIRECT_URL}`);
+  console.log(`App URL: ${appOrigin ?? "(invalid)"}`);
+  console.log(`Redirect URL: ${appOrigin ? `${appOrigin}/auth/callback` : "(invalid)"}`);
   console.log(`Webhook API version: ${EXPECTED_API_VERSION}`);
   console.log(`Scopes: ${EXPECTED_SCOPES.join(",")}`);
   console.log("");
@@ -383,13 +311,15 @@ function printResults() {
   );
 }
 
-checkConfigToml();
+if (envFileArgIndex >= 0 && (!requestedEnvFile || requestedEnvFile.startsWith("--") || !existsSync(resolve(projectRoot, requestedEnvFile)))) {
+  fail("env file", "指定した環境ファイルが見つかりません。");
+}
+const { appOrigin, clientId } = checkConfigToml();
 checkShopifyServer();
 checkExtensions();
 checkPackageScripts();
-checkFlyConfig();
-checkProductionEnv();
-printResults();
+checkProductionEnv(appOrigin, clientId);
+printResults(appOrigin);
 
 if (results.some((result) => result.status === "fail")) {
   process.exitCode = 1;
