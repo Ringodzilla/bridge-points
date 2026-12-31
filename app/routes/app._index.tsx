@@ -59,7 +59,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   const key = String(formData.get("key") ?? "").trim();
-  const allowUnknown = formData.get("allowUnknown") === "true";
 
   if (!key) {
     return {
@@ -74,7 +73,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       billing,
       shop: session.shop,
       key,
-      allowUnknown,
     });
 
     return {
@@ -266,18 +264,13 @@ export default function Index() {
                     <td>{formatDate(lock.nextRetryAt, shopTimezone)}</td>
                     <td>{settings.operationsAlertEmail || "app 内通知のみ"}</td>
                     <td>
-                      <Form method="post">
-                        <input type="hidden" name="intent" value="retry-order-paid-grant" />
-                        <input type="hidden" name="key" value={lock.key} />
-                        <input
-                          type="hidden"
-                          name="allowUnknown"
-                          value={lock.failureCategory === "UNKNOWN" ? "true" : "false"}
-                        />
-                        <button className="rnk-button-secondary" type="submit">
-                          {lock.failureCategory === "UNKNOWN" ? "確認後に再実行" : "再実行"}
-                        </button>
-                      </Form>
+                      {lock.status === "failed" && lock.failureCategory === "TEMPORARY" ? (
+                        <Form method="post">
+                          <input type="hidden" name="intent" value="retry-order-paid-grant" />
+                          <input type="hidden" name="key" value={lock.key} />
+                          <button className="rnk-button-secondary" type="submit">再実行</button>
+                        </Form>
+                      ) : "要確認（再送不可）"}
                     </td>
                   </tr>
                 ))}
