@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { publicHttpsOrigin, postgresTarget, samePostgresDatabase } from "./release-target.mjs";
 import { supportLink } from "../app/lib/support-link.mjs";
+import { reviewShopifySecuritySurface } from "./shopify-security-surface.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(__dirname, "..");
@@ -152,6 +153,15 @@ function checkRequiredEnv(env, key) {
 }
 
 function checkConfigToml() {
+  const surfaceFindings = reviewShopifySecuritySurface(projectRoot);
+  if (surfaceFindings.length === 0) {
+    pass("Shopify Admin-only surface (#49)", "ローカル構成のみ。公開バージョンと IP 強制は Dev Dashboard で別確認。");
+  } else {
+    for (const finding of surfaceFindings) {
+      fail("Shopify security surface (#49)", finding);
+    }
+  }
+
   const config = readTextFile("shopify.app.bridgepoint.toml");
   const applicationUrl = extractTomlString(config, "application_url");
   const apiVersion = extractTomlString(config, "api_version");

@@ -53,6 +53,7 @@ ESLint・型・テスト・静的解析・CI のいずれかへ実装します�
 - domain logic の上記 3 ファイルは全 coverage 指標 100% を維持する
 - 接続用 secret がない CI でも、local / production の Prisma schema をどちらも構文検証する
 - BridgePoint の Shopify config、scope、API version、release URL を release precheck で検証する
+- [Shopify セキュリティ #49](./shopify-security-49.md) の Admin-only 構成を単体テストと release precheck で検証し、実環境の判定・強制は別に記録する
 
 ## レビューの役割分担
 
