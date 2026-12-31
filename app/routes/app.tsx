@@ -49,7 +49,7 @@ export default function App() {
   const { apiKey } = useLoaderData<typeof loader>();
 
   return (
-    <AppProvider embedded apiKey={apiKey}>
+    <AppProvider apiKey={apiKey} polarisUrl="https://cdn.shopify.com/shopifycloud/polaris-1.js">
       <NavMenu>
         <a href="/app">ダッシュボード</a>
         <a href="/app/manual-credit">手動付与</a>
