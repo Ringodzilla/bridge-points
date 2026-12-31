@@ -53,55 +53,11 @@ describe("order paid grant rules", () => {
 
 describe("order paid failure classification", () => {
   it.each([
-    "TIMEOUT",
-    "timed out",
-    "network",
-    "fetch failed",
-    "ECONNRESET",
-    "EHOSTUNREACH",
-    "HTTP 503",
-    "HTTP 502",
-    "HTTP 500",
-    "rate limit",
-    "throttle",
-    "too many requests",
-  ])("marks a temporary failure as retryable: %s", (message) => {
-    expect(classifyOrderPaidGrantError(message)).toEqual({
-      status: "failed",
-      failureCategory: "TEMPORARY",
-    });
-  });
-
-  it.each([
-    "not approved to access the customer object",
-    "protected customer data",
-    "ACCESS_DENIED",
-    "Customer not found",
-    "権限がありません",
-    "見つかりません",
-    "通貨が異なります",
-    "Invalid currency",
-  ])("keeps configuration and data failures permanent: %s", (message) => {
-    expect(classifyOrderPaidGrantError(message)).toEqual({
-      status: "failed",
-      failureCategory: "PERMANENT",
-    });
-  });
-
-  it.each(["", "unexpected response", "customer error", "not found"])(
-    "requires reconciliation for an unknown failure: %s",
-    (message) => {
-      expect(classifyOrderPaidGrantError(message)).toEqual({
-        status: "unknown",
-        failureCategory: "UNKNOWN",
-      });
-    },
-  );
-
-  it("preserves temporary-error precedence for messages with multiple causes", () => {
-    expect(
-      classifyOrderPaidGrantError("customer not found: network timeout"),
-    ).toEqual({ status: "failed", failureCategory: "TEMPORARY" });
+    ["throttled", "failed", "TEMPORARY"],
+    ["rejected", "failed", "PERMANENT"],
+    ["ambiguous", "unknown", "UNKNOWN"],
+  ] as const)("classifies only structured dispatch evidence: %s", (evidence, status, failureCategory) => {
+    expect(classifyOrderPaidGrantError(evidence)).toEqual({ status, failureCategory });
   });
 });
 
