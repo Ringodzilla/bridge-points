@@ -12,3 +12,9 @@ database.sqlite
 tmp
 extensions/*/dist
 extensions/*/manifest.json
+.codex
+.cursor
+.gemini
+coverage
+*.patch
+*.zip

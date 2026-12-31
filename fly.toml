@@ -10,7 +10,7 @@ primary_region = "nrt"
   HOST = "0.0.0.0"
 
 [deploy]
-  release_command = "npm run prisma:prod:migrate"
+  release_command = "npm run release:migrate"
 
 [http_service]
   internal_port = 3000

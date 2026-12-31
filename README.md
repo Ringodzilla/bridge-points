@@ -38,7 +38,7 @@ Shopify アプリ「BridgePoint」専用の作業フォルダです。
 - React Router 7
 - Prisma + SQLite（local）
 - Prisma + Supabase Postgres（production）
-- Fly.io
+- Fly.io（Tokyo）＋ Docker
 - TypeScript
 - Shopify Admin GraphQL `storeCreditAccountCredit`
 - Shopify Flow
@@ -72,20 +72,12 @@ npm run preview:info
 
 ## 本番デプロイ方針
 
-本番は `trycloudflare.com` を使わず、Fly.io の固定 URL と Supabase Postgres を使います。
+本番は既存 Fly.io の固定 HTTPS origin と Supabase Postgres を使います。Docker とリリースチェックはホスト非依存です。既存DBの確認、安全な切替手順は [docs/deployment.md](docs/deployment.md) を参照してください。
 
-```bash
-npm run prisma:prod:generate
-npm run prisma:prod:migrate
-npm run build:prod
-```
-
-- local 開発は既存の `prisma/schema.prisma` と SQLite を使います
-- production は `prisma-postgres/schema.prisma` と Supabase Postgres を使います
-- Fly.io の起動は `Dockerfile` と `fly.toml` を使います
-- Fly.io では `auto_stop_machines = false` / `min_machines_running = 1` にして、Shopify 管理画面・OAuth・webhook が sleep で止まるリスクを避けます
-- Supabase は runtime 用の `DATABASE_URL` と migration 用の `DIRECT_URL` を分けます
-- 本番 URL が決まったら `SHOPIFY_APP_URL`、Partner Dashboard の App URL、Redirect URL、legal pages URL を同じ固定 URL へ揃えます
+- local は SQLite、本番は `prisma-postgres/schema.prisma` と Postgres。
+- `/healthz` はプロセス、`/readyz` は DB とセッションテーブルの読み取りを確認します。
+- `/support` は `SUPPORT_URL` で承認済みの公開窓口を表示します。
+- Shopify の App URL・OAuth redirect・法務 URL は検証済みの公開 origin と揃えます。ブランチを作っただけでは既存 URL は切り替えません。
 
 ## 実装メモ
 

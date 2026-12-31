@@ -1,129 +1,53 @@
-# BridgePoint Production Deployment
+# BridgePoint production deployment
 
-## Target
+BridgePoint runs as one stateless Node web process in the repository Docker image. Keep the existing Shopify app identity and the existing verified Postgres data. Shopify configuration, app hosting, and database recovery are distinct changes. **Do not deploy or submit for review from these instructions without the corresponding approvals.**
 
-- Web app: Fly.io
-- Database: Supabase Postgres
-- Local development DB: SQLite
-- Production DB schema: `prisma-postgres/schema.prisma`
+## Hosting decision for this launch
 
-This keeps local development fast while using Postgres in production for safer growth into tiers, ranks, history, and analytics.
+Continue using Fly.io in Tokyo (`nrt`) and the existing Supabase Postgres project. The suspend/scale-to-zero configuration is handled separately in PR #50. This import does not change `auto_stop_machines` / `min_machines_running`; validate wake latency, webhook delivery and exactly-once credit in a development store before merchant rollout. Enforce IP allowlist only after verifying real outgoing traffic against the chosen AS40509 + JP policy, with the internal target of 2027-01-07 morning JST (#49).
 
-## Required Production Environment Variables
+## Existing Production: Read-Only Triage
 
-Set these as Fly.io secrets.
+On 2026-12-18, the public app root, privacy policy, and terms all returned HTTP 503 over HTTPS. The 2026-05-16 record of `trial has ended` is historical, not a diagnosis of the current outage. A 503 alone does not distinguish billing restrictions, Machine problems, or database connectivity.
 
-```bash
-fly secrets set SHOPIFY_API_KEY="..."
-fly secrets set SHOPIFY_API_SECRET="..."
-fly secrets set SCOPES="read_customers,read_orders,read_store_credit_accounts,read_store_credit_account_transactions,write_store_credit_account_transactions"
-fly secrets set SHOPIFY_APP_URL="https://YOUR-FLY-APP.fly.dev"
-fly secrets set SHOPIFY_BILLING_TEST_MODE="false"
-fly secrets set DATABASE_URL="postgresql://..."
-fly secrets set DIRECT_URL="postgresql://..."
-```
+1. Open the existing [Supabase project](https://supabase.com/dashboard/project/djpauhwujzrpnvqfhyxv). Record whether the project is active, offers `Resume project`, or offers `Download backups`. Record the backup date only if shown. Do not resume, download, restore, or provision anything during the status check. See [Supabase project pausing](https://supabase.com/docs/guides/platform/free-project-pausing).
+2. Open the [Fly.io app](https://fly.io/apps/bridgepoint-shopify-app). Check the organization's billing or trial status, the app's Machines and their state, and recent startup logs. If authenticated on the CLI, the following commands only read app status and logs:
 
-For the first production release, set both `DATABASE_URL` and `DIRECT_URL` to the Supabase direct connection.
-The pooled connection can be revisited after the pooler username/host is verified in production.
+   ```bash
+   fly status --app bridgepoint-shopify-app
+   fly logs --app bridgepoint-shopify-app --no-tail
+   ```
 
-## Supabase Connection Notes
+3. Record the observed states and any redacted errors. No recent logs is not evidence of healthy startup. Do not include credentials, connection strings, or customer data in GitHub or chat.
 
-- `DATABASE_URL`: use the Supabase direct connection for v1 stability.
-- `DIRECT_URL`: Supabase direct connection is preferred for `prisma migrate deploy`.
-- For the current production project, both values should use `db.djpauhwujzrpnvqfhyxv.supabase.co:5432/postgres`.
-- Supabase pooled connection is useful later, but a misconfigured pooler URL can fail with `tenant/user ... not found`.
-- Keep test and production projects separate before App Store review.
+Do not deploy, import secrets, or run migrations while the existing database and its recovery options are unverified. Shopify owns Store Credit balances, but BridgePoint's database holds sessions, merchant settings, grant records, and duplicate-grant protection. A blank database is not a substitute. Agree on the recovery path before making production changes.
 
-## Fly.io Setup
+### Postgres migration history
 
-```bash
-fly auth login
-fly apps create bridgepoint-shopify-app
-fly secrets set SHOPIFY_API_KEY="..."
-fly secrets set SHOPIFY_API_SECRET="..."
-fly secrets set SHOPIFY_APP_URL="https://bridgepoint-shopify-app.fly.dev"
-fly secrets set SHOPIFY_BILLING_TEST_MODE="false"
-fly secrets set DATABASE_URL="..."
-fly secrets set DIRECT_URL="..."
-fly deploy
-```
+A clean Postgres replay caught duplicate columns: the Postgres initial migration already includes several columns added again by the two June migrations. The two follow-up SQL files now use `ADD COLUMN IF NOT EXISTS`; a new forward migration removes only the old actor column defaults, never actor data. The original baseline is unchanged. Before enabling a production release, compare the two June migration statuses/checksums and database schema on a restored copy. Check for an already-failed migration record; do not reset the database, edit migration history, or mark a migration resolved without verifying the actual schema and taking a recoverable backup. A successful clean replay does not prove that an existing database's migration history is healthy.
 
-If Fly logs say that running longer than five minutes requires a credit card, add a card to the Fly.io account before relying on this app for production. This is a Fly trial account limit and cannot be fixed in application code.
 
-## Fly.io Post-Card Release Sequence
+## Staging, then cutover
 
-Keep the Fly.io credit card step as late as possible. Immediately after the card is added and the trial limit is lifted, run the release sequence below from this repository root.
+1. Inspect/recover the existing database separately; confirm its latest usable backup before doing any migration. If useful, stage with a dedicated Shopify dev app, dev store, and isolated Postgres DB. Do not point a staging app at production.
+2. Use the existing Fly.io app or an isolated staging app and verify its Machine sizing before use. Supply `SHOPIFY_APP_URL`, `SHOPIFY_API_KEY`, `SHOPIFY_API_SECRET`, `SCOPES`, `SHOPIFY_BILLING_TEST_MODE`, `SUPPORT_URL`, `DATABASE_URL`, and `DIRECT_URL` in the host's protected settings. The app uses the platform-provided `PORT` and binds to `0.0.0.0`.
+3. For Postgres use TLS (`sslmode=require` or stronger). Use Supabase direct with IPv6 where available, or its Session pooler on port 5432 if the app host routes IPv4 only. Use a non-transaction connection for `DIRECT_URL`; the runtime and migration URLs must target the same database and schema. Verify region and connection limits before raising concurrency. The Fly.io release configuration uses the migration command, which fails closed unless `BRIDGEPOINT_MIGRATIONS_APPROVED=yes` is expressly enabled after verifying the target and recovery point. Remove the approval after the authorized release. It is a guard, not a substitute for inspecting real data and backups.
+4. Verify `/healthz` (process), `/readyz` (readable session table), `/privacy-policy.html`, `/terms-of-service.html` and `/support` over HTTPS. Verify the support destination actually works. Do not use a personal mailbox without the owner's approval. A passing health check does not verify Shopify, billing, or a backup.
+5. For the approved production origin, update only `application_url` and the exact `/auth/callback` in `shopify.app.bridgepoint.toml` and align the service environment with it. Keep the existing Shopify app ID, scopes and relative webhook routes; do not replace credentials during the cutover. Confirm both host and Shopify configuration are consistent before changing live traffic. Run the strict precheck and Shopify CLI validation. The current checked-in Fly.io URL is intentionally unchanged; verify actual app and Shopify settings before release.
+6. Coordinate a rollback window before changing Shopify targets. Record the prior Shopify app version, origin, and release; the old origin currently fails and is not a usable rollback until verified healthy. Keep one writer against the verified production DB and do not roll back a DB migration blindly. After an approved deployment, run the real smoke test with test merchants, not real balances.
+
+## App Store acceptance and launch gates
+
+- **Billing:** [Shopify App Pricing](https://shopify.dev/docs/apps/launch/billing) is the current default for new public apps. BridgePoint uses Billing API recurring plus capped usage charges. Verify this app's billing mode and eligibility in Partner Dashboard; if Shopify App Pricing is required for this submission, implement and test that migration before submission. Do not opt in merely to inspect the UI.
+- **Webhook:** Shopify recommends responding within [five seconds](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries). Measure end-to-end staging p95/p99 for `orders/paid` and confirm no lost or doubled credit on retries, including failures/timeouts. This handler still does billing and credit work synchronously. If it cannot reliably meet the budget, use a durable queue before launch; never return success before persisting the event.
+- **Review:** Use [Shopify's App Store guidance](https://shopify.dev/docs/apps/launch/shopify-app-store/best-practices). Confirm protected customer data, supported API version at submission, listing and pricing, privacy disclosures and contacts, screenshots, and review credentials. Use `docs/release-checklist.md` and #40–#48 for evidence. No legal text is deemed approved by linking the support page.
+- **Daily retry:** The existing authenticated `POST /api/internal/order-paid-retries` endpoint is intended to be called with `Authorization: Bearer $ORDER_PAID_RETRY_JOB_SECRET` from a separately configured scheduler. No scheduler is enabled by this import; check due-row handling, no duplicate grants, and failed events before a retry row exists. A once-daily call is not a guarantee against Free-plan database pausing.
+- **Smoke test:** Install, uninstall/reinstall, verify OAuth, embedded app, plan approval/cancellation/test usage, manual grant, automatic grant + retry idempotency, and legal/support pages. Record timings and redacted results; do not use live merchant orders for this check.
 
 ```bash
+npm run ci:local
 npm run release:precheck -- --env-file .env.production.local --strict-env
-grep -E '^(SHOPIFY_API_KEY|SHOPIFY_API_SECRET|SCOPES|SHOPIFY_APP_URL|SHOPIFY_BILLING_TEST_MODE|DATABASE_URL|DIRECT_URL)=' .env.production.local \
-  | fly secrets import --app bridgepoint-shopify-app
-npm run setup:prod
-fly deploy --app bridgepoint-shopify-app
-fly status --app bridgepoint-shopify-app
-curl -I https://bridgepoint-shopify-app.fly.dev
-```
-
-Do not print or paste secret values into chat. `.env.production.local` is the local source for Fly secrets, and `release:precheck` verifies that it is aligned with the production URL and Shopify scopes.
-
-As of 2026-05-16, Fly.io still returns `trial has ended` for `fly status --app bridgepoint-shopify-app`, and the public app URL still returns HTTP 502. Continue to defer deploy and smoke tests until the trial limit is lifted.
-
-`fly.toml` intentionally keeps one machine running:
-
-- `auto_stop_machines = false`
-- `min_machines_running = 1`
-
-This avoids the development-only failure mode where a temporary tunnel URL disappears or a sleeping app cannot serve Shopify admin, OAuth, or webhooks.
-
-## Shopify Partner Dashboard
-
-After Fly deploy succeeds, update the app configuration and Partner Dashboard values to the fixed production URL.
-
-- App URL: `https://bridgepoint-shopify-app.fly.dev`
-- Redirect URL: `https://bridgepoint-shopify-app.fly.dev/auth/callback`
-- Webhook / Admin API version: stable `2026-04`
-- Legal pages: use the same production host.
-- Webhooks: keep relative app config paths and deploy the Shopify app config.
-
-Deploy the Shopify app configuration after the production URL is set:
-
-```bash
-npm run release:precheck
 npm run release:validate-config
-npm run deploy
+# With verified HTTPS hosting in place:
+npm run release:smoke-http -- https://your-approved-host
 ```
-
-Do not submit for review until the Partner Dashboard App URL and Redirect URL match the deployed Shopify app config.
-
-## Production Smoke Test
-
-Run this smoke test through the production Fly URL before App Store submission:
-
-- Open BridgePoint from Shopify Admin and confirm OAuth completes.
-- Confirm the embedded app loads at the production URL.
-- Create a small manual store credit grant from the app or customer details action.
-- Trigger or replay an `orders/paid` flow and confirm the webhook grants once.
-- If you enable daily retry automation, call `POST /api/internal/order-paid-retries` with `Authorization: Bearer $ORDER_PAID_RETRY_JOB_SECRET`.
-- Confirm legal pages load from the production host.
-- Confirm billing approval opens in live mode with `SHOPIFY_BILLING_TEST_MODE=false`.
-
-### Smoke test evidence to capture
-
-- OAuth callback returns to the embedded `/app` UI.
-- `/app/billing` shows live mode plans and opens Shopify billing approval.
-- Customer details block loads balance and recent history.
-- Customer details action or `/app/manual-credit` creates a Store Credit transaction.
-- A paid test order triggers exactly one `orders/paid` grant and one lock record.
-- Legal pages return 200 from the Fly URL.
-
-## Local Verification Before Deploy
-
-```bash
-npm run release:precheck
-npm run release:validate-config
-npm test
-npm run prisma:prod:generate
-npm run build:prod
-```
-
-Do not use `trycloudflare.com` URLs in App Store listing, review notes, legal pages, or production Partner Dashboard settings.
