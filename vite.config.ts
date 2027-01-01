@@ -3,15 +3,15 @@ import { defineConfig, type UserConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
 
 // Related: https://github.com/remix-run/remix/issues/2835#issuecomment-1144102176
-// Replace the HOST env var with SHOPIFY_APP_URL so that it doesn't break the Vite server.
+// Only migrate legacy CLI URL-valued HOST; preserve Docker bind addresses.
 // The CLI will eventually stop passing in HOST,
 // so we can remove this workaround after the next major release.
 if (
-  process.env.HOST &&
+  /^https?:\/\//.test(process.env.HOST ?? "") &&
   (!process.env.SHOPIFY_APP_URL ||
     process.env.SHOPIFY_APP_URL === process.env.HOST)
 ) {
-  process.env.SHOPIFY_APP_URL = process.env.HOST;
+  process.env.SHOPIFY_APP_URL = process.env.HOST!;
   delete process.env.HOST;
 }
 
