@@ -163,10 +163,10 @@ export default function ManualCreditPage() {
       <div className="rnk-page">
         <section className="rnk-hero">
           <span className="rnk-eyebrow">BridgePoint</span>
-          <h1 className="rnk-title">Store Credit へ、まず 1 件だけ安全に付与できる状態を作る</h1>
+          <h1 className="rnk-title">顧客にポイントを手動で付与する</h1>
           <p className="rnk-subtitle">
-            この画面では顧客メールアドレスを起点に Store Credit を手動付与します。
-            BridgePoint の最初の縦切りとして、付与実行、期限設定、実行ログ保存までを先に通します。
+            顧客のメールアドレスを入力し、付与額と有効期限を指定してください。
+            付与結果はこのページの履歴で確認できます。
           </p>
           <div className="rnk-pill-row">
             <span className="rnk-pill" data-tone="success">

@@ -13,6 +13,8 @@
     "env": "npm run shopify -- app env show --config bridgepoint",
     "preview:info": "node scripts/dev-preview-info.mjs",
     "preview:open": "node scripts/dev-preview-info.mjs --open",
+    "release:smoke-http": "node scripts/release-smoke-http.mjs",
+    "release:migrate": "node scripts/release-migrate.mjs",
     "release:precheck": "node scripts/release-precheck.mjs",
     "release:validate-config": "npm run shopify -- app config validate --config bridgepoint --json",
     "review:precommit": "node scripts/precommit-review.mjs",
@@ -41,7 +43,7 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=20.19 <22 || >=22.12"
+    "node": ">=22.12"
   },
   "dependencies": {
     "@prisma/client": "^6.16.3",
@@ -50,8 +52,8 @@
     "@react-router/node": "^7.18.2",
     "@react-router/serve": "^7.18.2",
     "@shopify/app-bridge-react": "^4.2.4",
-    "@shopify/shopify-app-react-router": "^1.2.1",
-    "@shopify/shopify-app-session-storage-prisma": "^9.0.0",
+    "@shopify/shopify-app-react-router": "4.0.8",
+    "@shopify/shopify-app-session-storage-prisma": "11.0.8",
     "isbot": "^5.1.31",
     "prisma": "^6.16.3",
     "react": "^18.3.1",
@@ -77,6 +79,7 @@
     "eslint-plugin-react-hooks": "^4.6.2",
     "graphql-config": "^5.1.1",
     "prettier": "^3.6.2",
+    "smol-toml": "1.9.1",
     "typescript": "^5.9.3",
     "vite": "^6.4.3",
     "vitest": "^4.1.11"

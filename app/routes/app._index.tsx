@@ -59,7 +59,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
   }
 
   const key = String(formData.get("key") ?? "").trim();
-  const allowUnknown = formData.get("allowUnknown") === "true";
 
   if (!key) {
     return {
@@ -74,7 +73,6 @@ export const action = async ({ request }: ActionFunctionArgs) => {
       billing,
       shop: session.shop,
       key,
-      allowUnknown,
     });
 
     return {
@@ -115,25 +113,21 @@ export default function Index() {
         <section className="rnk-hero">
           <span className="rnk-eyebrow">BridgePoint</span>
           <h1 className="rnk-title">
-            Shopify ネイティブの Store Credit で、
-            軽く始めるポイント基盤をつくる。
+            Shopify ストアクレジットでポイント運用を始める
           </h1>
           <p className="rnk-subtitle">
-            手動付与、customer details、`orders/paid` 自動付与、二重付与防止、
-            そして最小の billing / KPI ダッシュボードまでを小さく積み上げています。
+            ポイントの付与・利用・失効を確認できます。下のメニューから、手動付与や
+            注文支払い後の自動付与の設定に進めます。
           </p>
           <div className="rnk-actions">
             <Link className="rnk-button" to="/app/manual-credit">
-              手動付与を試す
+              手動付与へ
             </Link>
             <Link className="rnk-button-secondary" to="/app/settings">
               設定を整える
             </Link>
             <Link className="rnk-button-secondary" to="/app/flow-setup">
               Flow テンプレートを見る
-            </Link>
-            <Link className="rnk-button-secondary" to="/app/release-readiness">
-              公開準備を見る
             </Link>
             <Link className="rnk-button-secondary" to="/app/about">
               About を見る
@@ -270,18 +264,13 @@ export default function Index() {
                     <td>{formatDate(lock.nextRetryAt, shopTimezone)}</td>
                     <td>{settings.operationsAlertEmail || "app 内通知のみ"}</td>
                     <td>
-                      <Form method="post">
-                        <input type="hidden" name="intent" value="retry-order-paid-grant" />
-                        <input type="hidden" name="key" value={lock.key} />
-                        <input
-                          type="hidden"
-                          name="allowUnknown"
-                          value={lock.failureCategory === "UNKNOWN" ? "true" : "false"}
-                        />
-                        <button className="rnk-button-secondary" type="submit">
-                          {lock.failureCategory === "UNKNOWN" ? "確認後に再実行" : "再実行"}
-                        </button>
-                      </Form>
+                      {lock.status === "failed" && lock.failureCategory === "TEMPORARY" ? (
+                        <Form method="post">
+                          <input type="hidden" name="intent" value="retry-order-paid-grant" />
+                          <input type="hidden" name="key" value={lock.key} />
+                          <button className="rnk-button-secondary" type="submit">再実行</button>
+                        </Form>
+                      ) : "要確認（再送不可）"}
                     </td>
                   </tr>
                 ))}

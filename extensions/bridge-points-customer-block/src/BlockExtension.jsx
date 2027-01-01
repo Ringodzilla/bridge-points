@@ -73,7 +73,7 @@ async function fetchCustomerSummary(customerId, cursor) {
 
 function toReadableError(error, fallbackMessage) {
   if (error instanceof Error && /failed to fetch/i.test(error.message)) {
-    return "BridgePoint バックエンドへ接続できませんでした。`npm run dev:bridge` の起動状態を確認してください。";
+    return "BridgePoint に接続できませんでした。アプリを開き直し、もう一度お試しください。";
   }
 
   if (error instanceof Error) {

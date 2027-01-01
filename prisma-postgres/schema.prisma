@@ -85,3 +85,57 @@ model GrantExecutionLock {
   @@unique([shop, key])
   @@index([shop, sourceType, createdAt])
 }
+
+// Legacy invite records are retained to match the deployed migration history.
+// No current BridgePoint flow writes these tables; removal needs a separate review.
+model InviteJob {
+  id                   String   @id
+  shop                 String
+  name                 String
+  subject              String
+  body                 String
+  customMessage        String?
+  from                 String?
+  tagInput             String?
+  emailFilter          String   @default("present")
+  purchaseFilter       String   @default("all")
+  purchasedAfter       String?
+  segmentQuery         String?
+  previewCount         Int      @default(0)
+  previewPrecision     String   @default("NONE")
+  previewCustomersJson String?
+  nextCursor           String?
+  status               String   @default("draft")
+  queuedAt             DateTime?
+  startedAt            DateTime?
+  completedAt          DateTime?
+  lastError            String?
+  attemptedCount       Int      @default(0)
+  successCount         Int      @default(0)
+  failureCount         Int      @default(0)
+  billedCount          Int      @default(0)
+  lastBillingError     String?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+  deliveries           InviteDelivery[]
+
+  @@index([shop, createdAt])
+}
+
+model InviteDelivery {
+  id          String @id
+  jobId       String
+  shop        String
+  customerId  String
+  displayName String?
+  email       String?
+  status      String @default("queued")
+  errorMessage String?
+  processedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  job         InviteJob @relation(fields: [jobId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([jobId, customerId])
+  @@index([jobId, status])
+}

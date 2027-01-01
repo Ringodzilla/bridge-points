@@ -110,7 +110,7 @@ function getBillingErrorMessage(error: unknown) {
           message.includes("Apps without a public distribution cannot use the Billing API"),
         )
       ) {
-        return "このアプリはまだ Public distribution ではないため Shopify Billing API を使えません。Partner Dashboard で distribution を Public に設定してから、もう一度プラン選択を行ってください。";
+        return "現在、プランを選択できません。時間をおいて再度お試しください。";
       }
 
       if (messages.length > 0) {
@@ -191,17 +191,17 @@ export default function BillingPage() {
       <div className="rnk-page">
         <section className="rnk-hero">
           <span className="rnk-eyebrow">Plans</span>
-          <h1 className="rnk-title">月間注文数ベースで、merchant が自分に合うプランを選べるようにする</h1>
+          <h1 className="rnk-title">月間の処理件数に合うプランを選ぶ</h1>
           <p className="rnk-subtitle">
-            課金対象は BridgePoint が `Order paid` 自動付与で処理した月間注文数です。
-            `Free / Advanced / Premium / Unlimited` の 4 プランから選べて、
-            `Free / Advanced / Premium` は上限超過分だけ 1 件あたり
+            課金対象は、BridgePoint が自動付与で処理した月間の注文数です。
+            Free・Advanced・Premium・Unlimited の4プランがあります。
+            Free・Advanced・Premium は、プランに含まれる件数を超えた分だけ1件あたり
             {` ${formatUsd(OVERAGE_UNIT_PRICE_USD)} `}の従量課金が発生します。
           </p>
           <div className="rnk-pill-row">
-            <span className="rnk-pill" data-tone={overview.isTestMode ? "warning" : "success"}>
-              {overview.isTestMode ? "Billing Test Mode" : "Billing Live Mode"}
-            </span>
+            {overview.isTestMode ? (
+              <span className="rnk-pill" data-tone="warning">テスト課金</span>
+            ) : null}
             <span className="rnk-pill" data-tone={overview.currentPlan ? "success" : "neutral"}>
               {overview.currentPlan ? `現在プラン: ${overview.currentPlan.label}` : "プラン未選択"}
             </span>
@@ -225,9 +225,9 @@ export default function BillingPage() {
 
         {overview.isTestMode && activeTestOverrides.length > 0 ? (
           <p className="rnk-note">
-            Billing test override が有効です。
+            テスト時の無料枠は、
             {activeTestOverrides.map((plan) => `${plan.label}: 月 ${plan.includedMonthlyOrders} 件`).join(" / ")}
-            までを含み枠として扱います。
+            です。
           </p>
         ) : null}
 
@@ -312,12 +312,12 @@ export default function BillingPage() {
                     </span>
                     {plan.isCurrentPlan ? (
                       <span className="rnk-pill" data-tone="warning">
-                        Current
+                        利用中
                       </span>
                     ) : null}
                     {overview.recommendation?.planKey === plan.key ? (
                       <span className="rnk-pill" data-tone="success">
-                        Recommended
+                        おすすめ
                       </span>
                     ) : null}
                   </div>
@@ -330,7 +330,7 @@ export default function BillingPage() {
                   </p>
 
                   <ul className="rnk-list">
-                    <li>All features!</li>
+                    <li>手動付与・自動付与・残高管理を利用可能</li>
                     <li>
                       現在件数ベースの超過: {plan.currentCycleOverageOrderCount} 件
                     </li>
@@ -342,8 +342,8 @@ export default function BillingPage() {
                     </li>
                     <li>
                       {plan.isUnlimited
-                        ? "overage なし"
-                        : `超過分は ${formatUsd(plan.overageUnitPriceUsd)} / 件、cap は ${formatUsd(
+                        ? "超過料金なし"
+                        : `超過分は ${formatUsd(plan.overageUnitPriceUsd)} / 件。超過料金の上限: ${formatUsd(
                             plan.usageCapUsd,
                           )}`}
                     </li>
@@ -372,35 +372,12 @@ export default function BillingPage() {
           </div>
         </section>
 
-        <section className="rnk-split">
-          <article className="rnk-card">
-            <h2>いまの設計で大事なこと</h2>
-            <ul className="rnk-list">
-              <li>課金対象は手動付与ではなく、Order paid 自動付与で処理した注文数</li>
-              <li>Free でも 101 件目以降は overage が発生する</li>
-              <li>Unlimited は固定 {formatUsd(39)} で overage なし</li>
-              <li>merchant には常に「このままだとどのプランが安いか」を見せる</li>
-            </ul>
-          </article>
-
-          <article className="rnk-card">
-            <h2>公開前に残ること</h2>
-            <ul className="rnk-list">
-              <li>課金未承認ショップに対する gate を route 単位で詰める</li>
-              <li>Partner Dashboard の pricing 文言を 4 プラン構成に揃える</li>
-              <li>本番環境では test mode を外し、実課金の監視フローを決める</li>
-            </ul>
-          </article>
-        </section>
-
         <section className="rnk-card">
-          <h2>次に確認する場所</h2>
+          <h2>課金対象について</h2>
+          <p>手動でポイントを付与した場合、その操作は処理件数に含まれません。</p>
           <div className="rnk-actions">
-            <Link className="rnk-button-secondary" to="/app/release-readiness">
-              公開準備を見る
-            </Link>
             <Link className="rnk-button-secondary" to="/app/flow-setup">
-              Flow テンプレートを見る
+              自動付与の設定を見る
             </Link>
           </div>
         </section>

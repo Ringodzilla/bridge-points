@@ -17,60 +17,18 @@ export function buildOrderPaidGrantLockKey({
   return `${ORDER_PAID_LOCK_PREFIX}:${ruleVersion}:${orderId.trim()}`;
 }
 
-export function classifyOrderPaidGrantError(message: string): {
+// Only structured, definitive rejection evidence can make a dispatch retryable.
+export function classifyOrderPaidGrantError(evidence: "throttled" | "rejected" | "ambiguous"): {
   status: "failed" | "unknown";
   failureCategory: GrantFailureCategory;
 } {
-  const normalized = message.toLowerCase();
-
-  if (
-    normalized.includes("timeout") ||
-    normalized.includes("timed out") ||
-    normalized.includes("network") ||
-    normalized.includes("fetch failed") ||
-    normalized.includes("econnreset") ||
-    normalized.includes("ehostunreach") ||
-    normalized.includes("503") ||
-    normalized.includes("502") ||
-    normalized.includes("500")
-  ) {
-    return {
-      status: "failed",
-      failureCategory: "TEMPORARY",
-    };
+  if (evidence === "throttled") {
+    return { status: "failed", failureCategory: "TEMPORARY" };
   }
-
-  if (
-    normalized.includes("rate limit") ||
-    normalized.includes("throttle") ||
-    normalized.includes("too many requests")
-  ) {
-    return {
-      status: "failed",
-      failureCategory: "TEMPORARY",
-    };
+  if (evidence === "rejected") {
+    return { status: "failed", failureCategory: "PERMANENT" };
   }
-
-  if (
-    normalized.includes("not approved to access the customer object") ||
-    normalized.includes("protected customer data") ||
-    normalized.includes("access_denied") ||
-    (normalized.includes("customer") && normalized.includes("not found")) ||
-    normalized.includes("権限") ||
-    normalized.includes("見つかりません") ||
-    normalized.includes("通貨") ||
-    normalized.includes("currency")
-  ) {
-    return {
-      status: "failed",
-      failureCategory: "PERMANENT",
-    };
-  }
-
-  return {
-    status: "unknown",
-    failureCategory: "UNKNOWN",
-  };
+  return { status: "unknown", failureCategory: "UNKNOWN" };
 }
 
 export function calculateOrderPaidGrantAmount({

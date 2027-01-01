@@ -1,4 +1,3 @@
-import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import type { LoaderFunctionArgs } from "react-router";
 import { useLoaderData } from "react-router";
 
@@ -15,7 +14,8 @@ export default function Auth() {
   const { errors } = useLoaderData<typeof loader>();
 
   return (
-    <AppProvider embedded={false}>
+    <>
+      <script src="https://cdn.shopify.com/shopifycloud/polaris-1.js" />
       <s-page>
         <s-section heading="BridgePoint">
           <s-text>
@@ -29,6 +29,6 @@ export default function Auth() {
           ) : null}
         </s-section>
       </s-page>
-    </AppProvider>
+    </>
   );
 }

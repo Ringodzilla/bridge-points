@@ -3,6 +3,7 @@ import prisma from "../db.server";
 import { unauthenticated } from "../shopify.server";
 import {
   recordProcessedOrderUsageCharge,
+  getBridgePointsBillingGate,
   type BillingContextLike,
 } from "./billing.server";
 import {
@@ -223,7 +224,7 @@ async function buildOrderPaidGrantPreview({
     throw new Error("顧客 ID を入力してください。");
   }
 
-  const { shopCurrency, settings } =
+  const { shopCurrency, grantCurrencyCode, settings } =
     await getConfiguredGrantCurrencyCode({
       admin,
       shop,
@@ -251,9 +252,11 @@ async function buildOrderPaidGrantPreview({
       customerId: normalizedCustomerId,
       orderTotalAmount,
       shopCurrency,
-      grantCurrencyCode: shopCurrency,
+      grantCurrencyCode,
       grantAmount: String(grantAmount),
       defaultExpiryDays: settings.defaultExpiryDays,
+      grantExpiresAt: buildExpiryAt(settings.defaultExpiryDays),
+      retrySafetyVersion: 1,
       grantRateNumerator: settings.grantRateNumerator,
       grantRateDenominator: settings.grantRateDenominator,
     },
@@ -450,20 +453,28 @@ async function createManualGrantLog({
   });
 }
 
+class DefinitiveCreditRejection extends Error {
+  constructor(message: string, readonly evidence: "throttled" | "rejected") {
+    super(message);
+  }
+}
+
 async function creditStoreCreditAccount({
   admin,
   customerId,
   amount,
   currencyCode,
   expiresInDays,
+  fixedExpiresAt,
 }: {
   admin: AdminGraphqlClient;
   customerId: string;
   amount: string;
   currencyCode: string;
   expiresInDays: number;
+  fixedExpiresAt?: string;
 }) {
-  const expiresAt = buildExpiryAt(expiresInDays);
+  const expiresAt = fixedExpiresAt ?? buildExpiryAt(expiresInDays);
   const response = await admin.graphql(
     `#graphql
       mutation BridgePointsManualCredit(
@@ -512,6 +523,14 @@ async function creditStoreCreditAccount({
   const graphqlErrorMessage = extractGraphqlErrorMessage(json);
 
   if (!response.ok || graphqlErrorMessage) {
+    // Shopify's structured top-level THROTTLED error rejects the operation
+    // before execution. A transport exception or arbitrary message never proves that.
+    if (response.ok && json.data == null && Array.isArray(json.errors) &&
+        json.errors.length > 0 && json.errors.every(
+          (error: { extensions?: { code?: string } }) => error.extensions?.code === "THROTTLED",
+        )) {
+      throw new DefinitiveCreditRejection("Shopify GraphQL THROTTLED", "throttled");
+    }
     throw new Error(
       graphqlErrorMessage ||
         `Store Credit の付与に失敗しました。(HTTP ${response.status})`,
@@ -522,11 +541,18 @@ async function creditStoreCreditAccount({
   const userErrors = payload?.userErrors ?? [];
 
   if (userErrors.length > 0) {
-    throw new Error(userErrors[0]?.message ?? "Store Credit の付与に失敗しました。");
+    if (!payload?.storeCreditAccountTransaction) {
+      throw new DefinitiveCreditRejection(userErrors[0]?.message ?? "Store Credit の付与に失敗しました。", "rejected");
+    }
+    throw new Error("Store Credit transaction response is inconsistent.");
   }
 
   const transaction = payload?.storeCreditAccountTransaction;
-  if (!transaction) {
+  if (!transaction || (fixedExpiresAt !== undefined && (
+      typeof transaction.id !== "string" || !transaction.id ||
+      typeof transaction.account?.id !== "string" || !transaction.account.id ||
+      transaction.amount?.currencyCode !== currencyCode || Number(transaction.amount?.amount) !== Number(amount) ||
+      typeof transaction.account?.balance?.amount !== "string"))) {
     throw new Error("Store Credit transaction の作成結果を取得できませんでした。");
   }
 
@@ -1072,47 +1098,55 @@ export async function simulateOrderPaidGrantExecution({
   };
 }
 
+// retryCount is the monotonic attempt owner, with pending = initial attempt.
+async function finalizeOrderPaidAttempt({
+  shop, key, retryCount, data,
+}: {
+  shop: string;
+  key: string;
+  retryCount: number;
+  data: Prisma.GrantExecutionLockUpdateManyMutationInput;
+}) {
+  const changed = await prisma.grantExecutionLock.updateMany({
+    where: { shop, key, sourceType: "order_paid", retryCount,
+      status: retryCount === 0 ? "pending" : "retrying" },
+    data,
+  });
+  if (changed.count !== 1) {
+    throw new Error("付与結果の記録に失敗しました。再送せず照合してください。");
+  }
+  const row = await prisma.grantExecutionLock.findUniqueOrThrow({
+    where: { shop_key: { shop, key } },
+  });
+  return serializeGrantExecutionLock(row);
+}
+
 async function finalizeFailedOrderPaidLock({
-  shop,
-  key,
-  preview,
-  message,
-  retryCount,
-  notifyImmediately,
+  shop, key, preview, evidence, retryCount, retryEligibleUntil,
 }: {
   shop: string;
   key: string;
   preview: Record<string, unknown>;
-  message: string;
-  retryCount?: number;
-  notifyImmediately?: boolean;
+  evidence: "throttled" | "rejected" | "ambiguous";
+  retryCount: number;
+  retryEligibleUntil: Date;
 }) {
-  const classification = classifyOrderPaidGrantError(message);
-  const retryWindow = buildOrderPaidRetryWindow();
-  const retryDisposition =
-    classification.failureCategory === "TEMPORARY"
-      ? "eligible_for_manual_and_daily_retry"
-      : classification.failureCategory === "PERMANENT"
-        ? "fix_configuration_or_data_before_retry"
-        : "manual_reconciliation_required_before_retry";
-
-  return finalizeGrantExecutionLock({
-    shop,
-    key,
-    status: classification.status,
-    failureCategory: classification.failureCategory,
-    lastErrorMessage: message,
-    retryEligibleUntil: retryWindow.retryEligibleUntil,
-    nextRetryAt:
-      classification.failureCategory === "TEMPORARY" ? retryWindow.nextRetryAt : null,
-    retryCount,
-    lastNotifiedAt: notifyImmediately ? new Date() : undefined,
-    payload: {
-      ...preview,
-      errorMessage: message,
-      retryDisposition,
+  const classification = classifyOrderPaidGrantError(evidence);
+  const nextRetryAt = buildOrderPaidRetryWindow().nextRetryAt;
+  const message = evidence === "ambiguous" ? "Shopify付与結果不明（再送禁止）" :
+    evidence === "throttled" ? "Shopify GraphQL THROTTLED" : "Shopify付与拒否";
+  return finalizeOrderPaidAttempt({
+    shop, key, retryCount,
+    data: {
+      status: classification.status,
+      failureCategory: classification.failureCategory,
+      lastErrorMessage: message,
+      retryEligibleUntil,
+      nextRetryAt: evidence === "throttled" && nextRetryAt <= retryEligibleUntil ? nextRetryAt : null,
+      lastNotifiedAt: new Date(),
+      payloadJson: JSON.stringify({ ...preview, attemptEndedAt: new Date().toISOString(), dispatcherEvidence: evidence, errorMessage: message }),
+      processedAt: null,
     },
-    processedAt: null,
   });
 }
 
@@ -1126,6 +1160,7 @@ async function executeOrderPaidGrantForReservedLock({
   settings,
   grantAmount,
   retryCount,
+  retryEligibleUntil,
 }: {
   admin: AdminGraphqlClient;
   billing?: BillingContextLike;
@@ -1140,7 +1175,8 @@ async function executeOrderPaidGrantForReservedLock({
     defaultExpiryDays: number;
   };
   grantAmount: number;
-  retryCount?: number;
+  retryCount: number;
+  retryEligibleUntil: Date;
 }) {
   let transaction:
     | {
@@ -1162,47 +1198,37 @@ async function executeOrderPaidGrantForReservedLock({
       amount: String(grantAmount),
       currencyCode: preview.grantCurrencyCode,
       expiresInDays: settings.defaultExpiryDays,
+      fixedExpiresAt: String(preview.grantExpiresAt),
     });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Order paid 自動付与中に予期しないエラーが発生しました。";
-
+    const evidence = error instanceof DefinitiveCreditRejection ? error.evidence : "ambiguous";
     const lock = await finalizeFailedOrderPaidLock({
-      shop,
-      key: preview.key,
-      preview,
-      message,
-      retryCount,
-      notifyImmediately: true,
+      shop, key: preview.key, preview, evidence, retryCount, retryEligibleUntil,
     });
-
     return {
       status: lock.status as "failed" | "unknown",
-      preview,
-      lock,
-      transaction: null,
-      usageCharge: null,
-      errorMessage: message,
+      preview, lock, transaction: null, usageCharge: null,
+      errorMessage: lock.lastErrorMessage,
     };
   }
 
-  const lock = await finalizeGrantExecutionLock({
-    shop,
-    key: preview.key,
-    status: "processed",
-    failureCategory: null,
-    lastErrorMessage: null,
-    retryEligibleUntil: null,
-    nextRetryAt: null,
-    retryCount,
-    payload: {
-      ...preview,
-      storeCreditTransactionId: transaction.id,
-      balanceAfterAmount: transaction.account.balance.amount,
+  const lock = await finalizeOrderPaidAttempt({
+    shop, key: preview.key, retryCount,
+    data: {
+      status: "processed",
+      failureCategory: null,
+      lastErrorMessage: null,
+      retryEligibleUntil: null,
+      nextRetryAt: null,
+      payloadJson: JSON.stringify({
+        ...preview,
+        attemptEndedAt: new Date().toISOString(),
+        storeCreditTransactionId: transaction.id,
+        storeCreditAccountId: transaction.account.id,
+        balanceAfterAmount: transaction.account.balance.amount,
+      }),
+      processedAt: new Date(),
     },
-    processedAt: new Date(),
   });
 
   let usageCharge:
@@ -1298,12 +1324,14 @@ export async function processOrderPaidGrant({
     };
   }
 
+  const attemptStartedAt = new Date();
+  const dispatchPreview = { ...preview, attemptStartedAt: attemptStartedAt.toISOString() };
   const reserved = await reserveGrantExecutionLock({
     shop,
     key: preview.key,
     sourceType: "order_paid",
     sourceId: normalizedOrderId,
-    payload: preview,
+    payload: dispatchPreview,
   });
 
   if (!reserved.created) {
@@ -1322,99 +1350,104 @@ export async function processOrderPaidGrant({
     shop,
     normalizedCustomerId,
     normalizedOrderId,
-    preview,
+    preview: dispatchPreview,
     settings,
     grantAmount,
     retryCount: 0,
+    retryEligibleUntil: buildOrderPaidRetryWindow(attemptStartedAt).retryEligibleUntil,
   });
 }
 
 export async function retryFailedOrderPaidGrant({
-  admin,
-  billing,
-  shop,
-  key,
-  allowUnknown = false,
+  admin, billing, shop, key, scheduled = false,
 }: {
   admin: AdminGraphqlClient;
   billing?: BillingContextLike;
   shop: string;
   key: string;
-  allowUnknown?: boolean;
+  scheduled?: boolean;
 }) {
   const existing = await prisma.grantExecutionLock.findUnique({
-    where: {
-      shop_key: {
-        shop,
-        key,
-      },
-    },
+    where: { shop_key: { shop, key } },
   });
-
-  if (!existing) {
+  if (!existing || existing.sourceType !== "order_paid") {
     throw new Error("再実行対象の lock が見つかりませんでした。");
   }
-
-  if (existing.sourceType !== "order_paid") {
-    throw new Error("この lock は orders/paid 自動付与の再実行対象ではありません。");
+  if (existing.status === "unknown" || existing.failureCategory === "UNKNOWN") {
+    throw new Error("結果不明の失敗です。照合のみ可能です。");
   }
-
-  if (!existing.retryEligibleUntil || existing.retryEligibleUntil < new Date()) {
+  if (existing.status !== "failed" || existing.failureCategory !== "TEMPORARY") {
+    throw new Error("再実行可能な失敗ではありません。");
+  }
+  const preview = parseGrantLockPayload(existing.payloadJson);
+  const now = new Date();
+  if (!existing.retryEligibleUntil || existing.retryEligibleUntil < now) {
     throw new Error("この失敗は再実行可能期間を過ぎています。");
   }
-
-  if (existing.failureCategory === "PERMANENT") {
-    throw new Error("恒久エラーはそのまま再実行できません。設定やデータを修正してください。");
+  // Previous releases classified response-lost errors as TEMPORARY.
+  // Never replay their records automatically or manually.
+  if (!preview || preview.retrySafetyVersion !== 1 || preview.dispatcherEvidence !== "throttled") {
+    await prisma.grantExecutionLock.updateMany({
+      where: { shop, key, sourceType: "order_paid", status: "failed",
+        failureCategory: "TEMPORARY", retryCount: existing.retryCount },
+      data: { status: "unknown", failureCategory: "UNKNOWN", nextRetryAt: null,
+        lastErrorMessage: "旧版の失敗記録は未実行を証明できません。照合が必要です。" },
+    });
+    throw new Error("結果不明の旧版記録です。照合のみ可能です。");
   }
-
-  if (existing.failureCategory === "UNKNOWN" && !allowUnknown) {
-    throw new Error("結果不明の失敗です。確認後に再実行してください。");
+  // A missing shop settings record (for example after uninstall) is not a
+  // license to regenerate defaults and resume old credit attempts.
+  const currentSettings = await prisma.shopSettings.findUnique({ where: { shop } });
+  if (!currentSettings?.autoGrantEnabled) {
+    throw new Error("自動付与が有効な店舗設定を確認できませんでした。");
   }
-
-  const preview = parseGrantLockPayload(existing.payloadJson);
-  if (!preview) {
-    throw new Error("再実行に必要な payload を復元できませんでした。");
-  }
-
-  const { normalizedOrderId, normalizedCustomerId, settings, grantAmount } =
+  const { normalizedOrderId, normalizedCustomerId, settings, grantAmount, preview: current } =
     await buildOrderPaidGrantPreview({
-      admin,
-      shop,
-      orderId: String(preview.orderId),
-      customerId: String(preview.customerId),
+      admin, shop, orderId: String(preview.orderId), customerId: String(preview.customerId),
       orderTotalAmount: String(preview.orderTotalAmount),
     });
+  if (!settings.autoGrantEnabled || current.key !== key || existing.sourceId !== normalizedOrderId ||
+      grantAmount <= 0 || String(grantAmount) !== preview.grantAmount ||
+      current.grantCurrencyCode !== preview.grantCurrencyCode ||
+      current.shopCurrency !== current.grantCurrencyCode ||
+      current.grantRateNumerator !== preview.grantRateNumerator ||
+      current.grantRateDenominator !== preview.grantRateDenominator ||
+      current.defaultExpiryDays !== preview.defaultExpiryDays ||
+      typeof preview.grantExpiresAt !== "string" ||
+      !Number.isFinite(Date.parse(preview.grantExpiresAt)) ||
+      Date.parse(preview.grantExpiresAt) <= Date.now()) {
+    throw new Error("付与設定または保存済み条件が変化しました。照合が必要です。");
+  }
+  const gate = await getBridgePointsBillingGate({ admin, shop });
+  if (!gate.ok || !gate.hasActivePayment) {
+    throw new Error("有効なインストール・課金を確認できませんでした。");
+  }
 
-  await prisma.grantExecutionLock.update({
-    where: {
-      shop_key: {
-        shop,
-        key,
-      },
+  const latestSettings = await prisma.shopSettings.findUnique({ where: { shop } });
+  if (!latestSettings?.autoGrantEnabled ||
+      latestSettings.updatedAt.getTime() !== settings.updatedAt.getTime()) {
+    throw new Error("付与設定が確認中に変化しました。照合が必要です。");
+  }
+
+  const claimedAt = new Date();
+  const claimed = await prisma.grantExecutionLock.updateMany({
+    where: { shop, key, sourceType: "order_paid", status: "failed",
+      failureCategory: "TEMPORARY", retryCount: existing.retryCount,
+      retryEligibleUntil: { gte: claimedAt },
+      ...(scheduled ? { nextRetryAt: { lte: claimedAt } } : {}),
     },
-    data: {
-      status: "retrying",
-      nextRetryAt: null,
-      retryCount: existing.retryCount + 1,
-    },
+    data: { status: "retrying", nextRetryAt: null, retryCount: { increment: 1 },
+      payloadJson: JSON.stringify({ ...preview, attemptStartedAt: claimedAt.toISOString() }) },
   });
-
+  if (claimed.count !== 1) {
+    throw new Error("別の処理が取得済み、または再実行条件が失効しました。");
+  }
   return executeOrderPaidGrantForReservedLock({
-    admin,
-    billing,
-    shop,
-    normalizedCustomerId,
-    normalizedOrderId,
-    preview: {
-      ...preview,
-      key,
-    } as Record<string, unknown> & {
-      key: string;
-      grantCurrencyCode: string;
-    },
-    settings,
-    grantAmount,
-    retryCount: existing.retryCount + 1,
+    admin, billing, shop, normalizedCustomerId, normalizedOrderId,
+    preview: { ...preview, key, grantCurrencyCode: current.grantCurrencyCode,
+      attemptStartedAt: claimedAt.toISOString() },
+    settings, grantAmount, retryCount: existing.retryCount + 1,
+    retryEligibleUntil: existing.retryEligibleUntil,
   });
 }
 
@@ -1423,10 +1456,20 @@ export async function processDueOrderPaidRetries({
 }: {
   shop?: string;
 }) {
+  // A stale in-flight attempt is ambiguous, not an expired lease that can be replayed.
+  await prisma.grantExecutionLock.updateMany({
+    where: { ...(shop ? { shop } : {}), sourceType: "order_paid",
+      status: { in: ["pending", "retrying"] },
+      updatedAt: { lt: new Date(Date.now() - 60 * 60 * 1000) },
+    },
+    data: { status: "unknown", failureCategory: "UNKNOWN", nextRetryAt: null,
+      lastErrorMessage: "処理中に停止した可能性があります。再送せず照合してください。" },
+  });
   const locks = await prisma.grantExecutionLock.findMany({
     where: {
       ...(shop ? { shop } : {}),
       sourceType: "order_paid",
+      status: "failed",
       failureCategory: "TEMPORARY",
       retryEligibleUntil: {
         gte: new Date(),
@@ -1453,6 +1496,7 @@ export async function processDueOrderPaidRetries({
         admin,
         shop: lock.shop,
         key: lock.key,
+        scheduled: true,
       });
 
       results.push({
@@ -1499,7 +1543,7 @@ export async function getShopDashboardSummary({
         shop,
         sourceType: "order_paid",
         status: {
-          in: ["failed", "unknown", "retrying"],
+          in: ["failed", "unknown", "retrying", "pending"],
         },
       },
       orderBy: { updatedAt: "desc" },

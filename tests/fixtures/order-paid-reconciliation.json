@@ -1,0 +1,164 @@
+{
+  "shop": "synthetic.invalid",
+  "from": "2026-12-01T00:00:00Z",
+  "to": "2026-12-30T00:00:00Z",
+  "observedAt": "2026-12-31T00:00:00Z",
+  "ordersComplete": true,
+  "transactionsComplete": true,
+  "locksComplete": true,
+  "readAllOrders": false,
+  "manualTransactionIds": [
+    "manual-1"
+  ],
+  "orders": [
+    {
+      "shop": "synthetic.invalid",
+      "orderId": "order-1",
+      "customerId": "customer-1",
+      "paidAt": "2026-12-21T00:00:00Z",
+      "financialStatus": "PAID",
+      "cancelled": false
+    },
+    {
+      "shop": "synthetic.invalid",
+      "orderId": "order-2",
+      "customerId": "customer-2",
+      "paidAt": "2026-12-21T00:00:00Z",
+      "financialStatus": "PAID",
+      "cancelled": false
+    },
+    {
+      "shop": "synthetic.invalid",
+      "orderId": "order-3",
+      "customerId": "customer-3",
+      "paidAt": "2026-12-21T00:00:00Z",
+      "financialStatus": "PAID",
+      "cancelled": false
+    },
+    {
+      "shop": "synthetic.invalid",
+      "orderId": "order-4",
+      "customerId": "customer-4",
+      "paidAt": "2026-12-21T00:00:00Z",
+      "financialStatus": "PAID",
+      "cancelled": false
+    },
+    {
+      "shop": "synthetic.invalid",
+      "orderId": "order-5",
+      "customerId": "customer-5",
+      "paidAt": "2026-12-21T00:00:00Z",
+      "financialStatus": "PAID",
+      "cancelled": false
+    },
+    {
+      "shop": "synthetic.invalid",
+      "orderId": "order-6",
+      "customerId": "customer-6",
+      "paidAt": "2026-12-21T00:00:00Z",
+      "financialStatus": "PAID",
+      "cancelled": false
+    }
+  ],
+  "locks": [
+    {
+      "shop": "synthetic.invalid",
+      "sourceType": "order_paid",
+      "ruleVersion": "2026-06-v1",
+      "amount": "100",
+      "currencyCode": "JPY",
+      "expiresAt": "2027-12-31T00:00:00Z",
+      "attemptStartedAt": "2026-12-21T00:00:00Z",
+      "attemptEndedAt": "2026-12-21T00:10:00Z",
+      "orderId": "order-1",
+      "status": "processed",
+      "transactionId": "credit-1",
+      "accountId": "account-1"
+    },
+    {
+      "shop": "synthetic.invalid",
+      "sourceType": "order_paid",
+      "ruleVersion": "2026-06-v1",
+      "amount": "100",
+      "currencyCode": "JPY",
+      "expiresAt": "2027-12-31T00:00:00Z",
+      "attemptStartedAt": "2026-12-21T00:00:00Z",
+      "attemptEndedAt": "2026-12-21T00:10:00Z",
+      "orderId": "order-2",
+      "status": "unknown"
+    },
+    {
+      "shop": "synthetic.invalid",
+      "sourceType": "order_paid",
+      "ruleVersion": "2026-06-v1",
+      "amount": "100",
+      "currencyCode": "JPY",
+      "expiresAt": "2027-12-31T00:00:00Z",
+      "attemptStartedAt": "2026-12-21T00:00:00Z",
+      "attemptEndedAt": "2026-12-21T00:10:00Z",
+      "orderId": "order-4",
+      "status": "failed",
+      "retrySafetyVersion": 1,
+      "dispatcherEvidence": "throttled"
+    },
+    {
+      "shop": "synthetic.invalid",
+      "sourceType": "order_paid",
+      "ruleVersion": "2026-06-v1",
+      "amount": "100",
+      "currencyCode": "JPY",
+      "expiresAt": "2027-12-31T00:00:00Z",
+      "attemptStartedAt": "2026-12-21T00:00:00Z",
+      "attemptEndedAt": "2026-12-21T00:10:00Z",
+      "orderId": "order-5",
+      "status": "unknown"
+    },
+    {
+      "shop": "synthetic.invalid",
+      "sourceType": "order_paid_simulation",
+      "ruleVersion": "2026-06-v1",
+      "amount": "100",
+      "currencyCode": "JPY",
+      "expiresAt": "2027-12-31T00:00:00Z",
+      "attemptStartedAt": "2026-12-21T00:00:00Z",
+      "attemptEndedAt": "2026-12-21T00:10:00Z",
+      "orderId": "order-6",
+      "status": "simulated"
+    }
+  ],
+  "transactions": [
+    {
+      "shop": "synthetic.invalid",
+      "id": "credit-1",
+      "kind": "credit",
+      "customerId": "customer-1",
+      "accountId": "account-1",
+      "amount": "100",
+      "currencyCode": "JPY",
+      "createdAt": "2026-12-21T00:05:00Z",
+      "expiresAt": "2027-12-31T00:00:00Z"
+    },
+    {
+      "shop": "synthetic.invalid",
+      "id": "credit-2",
+      "kind": "credit",
+      "customerId": "customer-2",
+      "accountId": "account-2",
+      "amount": "100",
+      "currencyCode": "JPY",
+      "createdAt": "2026-12-21T00:05:00Z",
+      "expiresAt": "2027-12-31T00:00:00Z"
+    },
+    {
+      "shop": "synthetic.invalid",
+      "id": "manual-1",
+      "kind": "credit",
+      "customerId": "customer-2",
+      "accountId": "account-2",
+      "amount": "100",
+      "currencyCode": "JPY",
+      "createdAt": "2026-12-21T00:05:00Z",
+      "expiresAt": "2027-12-31T00:00:00Z"
+    }
+  ]
+}
